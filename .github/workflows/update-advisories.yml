@@ -1,9 +1,11 @@
 name: Update OT advisories
 
 on:
-  schedule:
-    - cron: "0 */6 * * *"   # every 6 hours
-  workflow_dispatch: {}      # lets you trigger it manually from the Actions tab
+  # Manual only: run it from the Actions tab -> Update OT advisories -> Run workflow.
+  # To turn the automatic schedule back on, remove the # from the two lines below.
+  # schedule:
+  #   - cron: "0 */6 * * *"   # every 6 hours
+  workflow_dispatch: {}
 
 permissions:
   contents: write
