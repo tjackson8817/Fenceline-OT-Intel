@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -181,10 +182,23 @@ def row_to_source_text(row):
     return "\n".join(lines), link
 
 
-def enrich(raw_text, source_url):
+def enrich(raw_text, source_url, attempts=3):
+    """Call the API, retrying when a reply is cut off or isn't valid JSON."""
+    last = None
+    for attempt in range(1, attempts + 1):
+        try:
+            return _enrich_once(raw_text, source_url)
+        except ValueError as exc:  # truncated or malformed JSON -- worth another try
+            last = exc
+            print(f"  attempt {attempt} of {attempts} returned unusable JSON: {str(exc)[:160]}", file=sys.stderr)
+            time.sleep(2 * attempt)
+    raise last
+
+
+def _enrich_once(raw_text, source_url):
     body = {
         "model": MODEL,
-        "max_tokens": 2048,
+        "max_tokens": 8000,
         "system": SYSTEM_PROMPT,
         "messages": [{"role": "user", "content": f"Source URL: {source_url}\n\n{raw_text[:12000]}"}],
     }
@@ -196,7 +210,7 @@ def enrich(raw_text, source_url):
             "content-type": "application/json",
         },
         json=body,
-        timeout=60,
+        timeout=120,
     )
     if resp.status_code >= 400:
         # Show the API's own error message (e.g. "credit balance is too low"), not just the status code
@@ -206,8 +220,10 @@ def enrich(raw_text, source_url):
             detail = resp.text
         raise RuntimeError(f"HTTP {resp.status_code} from Anthropic API: {detail[:300]}")
     data = resp.json()
-    text = "".join(block.get("text", "") for block in data.get("content", []))
+    text = "".join(block.get("text", "") for block in data.get("content", []) if block.get("type") == "text")
     text = text.strip()
+    if data.get("stop_reason") == "max_tokens":
+        raise ValueError(f"reply was cut off at the max_tokens limit ({body['max_tokens']}) after {len(text)} characters")
 
     # Best-effort cleanup: strip code fences if present, then fall back to
     # extracting the outermost {...} span in case of stray preamble text.
